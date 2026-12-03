@@ -1,8 +1,8 @@
 pkgbase = krill-os
 	pkgdesc = Krill, a tiny 32-bit hobby OS with an advanced terminal, booted in QEMU
 	pkgver = 0.2
-	pkgrel = 1
-	url = https://github.com/DevBWMC/krill-os
+	pkgrel = 2
+	url = https://github.com/DevBWMC/krill-TRM
 	arch = x86_64
 	license = MIT
 	makedepends = gcc
@@ -14,7 +14,7 @@ pkgbase = krill-os
 	options = !strip
 	options = !debug
 	options = !lto
-	source = krill-os-0.2.tar.gz::https://github.com/DevBWMC/krill-os/archive/refs/tags/v0.2.tar.gz
-	sha256sums = d1a75ff4ef5935c43e54b4b7844207e4f3c1cc50fbf15051867c73b73ac727d4
+	source = krill-os-0.2.tar.gz::https://github.com/DevBWMC/krill-TRM/archive/refs/tags/v0.2.tar.gz
+	sha256sums = 309ff1e170eea21b53c2de1139cbfc4d102cd1df880adf73747c158116694880
 
 pkgname = krill-os

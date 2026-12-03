@@ -30,7 +30,15 @@ run: build/krill.elf
 run-term: build/krill.elf
 	$(QEMU) -kernel $< -m 64M -nographic
 
+# boot with Claude: the `claude` command reaches the Claude API through COM2 and
+# tools/claude-bridge.py on the host (needs uv, plus `ant auth login` or ANTHROPIC_API_KEY)
+CLAUDE_SOCK ?= /tmp/krill-claude-$(shell id -u).sock
+run-claude: build/krill.elf
+	@rm -f $(CLAUDE_SOCK)
+	@(tools/claude-bridge.py $(CLAUDE_SOCK) &) ; \
+	$(QEMU) -kernel $< -m 64M -serial stdio -chardev socket,id=claude,path=$(CLAUDE_SOCK),server=on,wait=off -serial chardev:claude
+
 clean:
 	rm -f build/*.o build/krill.elf
 
-.PHONY: all run run-term clean
+.PHONY: all run run-term run-claude clean

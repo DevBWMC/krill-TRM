@@ -134,6 +134,9 @@ int  fs_count(void);
 size_t fs_bytes(void);
 const char *fs_strerror(int err);
 
+/* claude.c */
+void claude_init(void);
+
 /* shell */
 void shell_run(void);
 void power_reboot(void);

@@ -954,6 +954,8 @@ static int c_panic(int argc, char **argv) {
 
 static int c_help(int argc, char **argv);
 
+int c_claude(int argc, char **argv);
+
 const struct cmd sh_cmds[] = {
     /* files */
     { "ls",      "ls [-l] [path...]",            "list directory contents (-l for sizes)", c_ls },
@@ -1021,6 +1023,8 @@ const struct cmd sh_cmds[] = {
     { "reboot",  "reboot",                       "restart the machine", c_reboot },
     { "halt",    "halt",                         "power off", c_halt },
     { "panic",   "panic",                        "crash on purpose", c_panic },
+    /* ai */
+    { "claude",  "claude [-n] [question...]",    "ask Claude (no args: chat; -n: new conversation; pipe text in)", c_claude },
 };
 const int sh_ncmds = sizeof sh_cmds / sizeof sh_cmds[0];
 
@@ -1039,7 +1043,7 @@ static int c_help(int argc, char **argv) {
     }
     sh_cprintf(YELLOW, "ksh " KRILL_VERSION " - %d commands. 'help <command>' for details.\n", sh_ncmds);
     static const struct { int from; const char *title; } groups[] = {
-        { 0, "files" }, { 14, "text" }, { 29, "shell" }, { 47, "look & feel" }, { 55, "system" }, { 61, NULL } };
+        { 0, "files" }, { 14, "text" }, { 29, "shell" }, { 47, "look & feel" }, { 55, "system" }, { 61, "ai" }, { 62, NULL } };
     for (int g = 0; groups[g].title; g++) {
         sh_cprintf(DGRAY, "%-12s", groups[g].title);
         int col = 0;

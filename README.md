@@ -38,6 +38,23 @@ A tiny 32-bit x86 operating system with an advanced terminal. Written from scrat
 
 Try: `cat facts.txt | grep -i whale`, `sort -r facts.txt > s.txt && cat s.txt`, `watch -n 1 date`, `scripts/hello.ksh`.
 
+## Claude
+The `claude` command puts Claude in Krill's terminal. Krill has no network stack, so it talks to Claude through its second serial port (COM2): QEMU exposes that port as a socket, and `tools/claude-bridge.py` on the host relays it to the Claude API (`claude-opus-5-5`).
+
+```sh
+ant auth login            # or: export ANTHROPIC_API_KEY=...   (the bridge also needs uv)
+make run-claude           # boots Krill with the bridge attached
+```
+
+```
+krill:~$ claude how do I make a script that greets me?
+krill:~$ cat notes.txt | claude summarize this
+krill:~$ claude           # chat mode: /new resets, /exit or Ctrl+C leaves
+krill:~$ claude -n ...    # start a fresh conversation
+```
+
+Answers stream in as they're written, as plain ASCII wrapped to the 80-column screen. Ctrl+C stops one. The conversation lives in the bridge until you start a new one or close QEMU.
+
 ## Kernel
 - Multiboot kernel: GDT, IDT, remapped PIC, exception handler with a panic screen
 - PIT timer at 100 Hz, CMOS real-time clock
@@ -45,10 +62,11 @@ Try: `cat facts.txt | grep -i whale`, `sort -r facts.txt > s.txt && cat s.txt`, 
 - VGA text mode with 16 background colors (blink disabled), a scrolling region and scrollback
 - Heap with first-fit allocation and coalescing (`kmalloc`, `krealloc`, `kfree`)
 - **krillfs:** an in-memory directory tree (256 nodes)
+- COM2 with an interrupt-driven receive buffer, for the Claude bridge
 
 ## Install (Arch / Omarchy)
 ```sh
-git clone https://github.com/DevBWMC/krill-os && cd krill-os/packaging/aur
+git clone https://github.com/DevBWMC/krill-TRM && cd krill-TRM/packaging/aur
 makepkg -si          # installs the "Krill OS" app with its launcher icon
 ```
 
@@ -59,6 +77,7 @@ Needs `gcc` (with 32-bit support), `ld`, `make`, and QEMU (`sudo pacman -S qemu-
 make            # -> build/krill.elf
 make run        # boots in a QEMU window
 make run-term   # boots inside your terminal over serial (ctrl+a then x to quit)
+make run-claude # boots in a QEMU window with the Claude bridge on COM2
 ```
 
 ## Layout
@@ -73,3 +92,5 @@ make run-term   # boots inside your terminal over serial (ctrl+a then x to quit)
 | `src/shell.c` | ksh: parser, pipelines, expansion, line editor, completion, status bar |
 | `src/cmds.c` | all built-in commands |
 | `src/editor.c` | kedit, the full-screen editor |
+| `src/claude.c` | the `claude` command and its COM2 protocol |
+| `tools/claude-bridge.py` | host side: relays COM2 to the Claude API |
