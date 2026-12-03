@@ -14,12 +14,18 @@ void serial_init(void) {
     ok = inb(COM1 + 5) != 0xFF;
 }
 
+static void raw_putc(u8 c) {
+    for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++) ;
+    outb(COM1, c);
+}
+
 void serial_putc(char c) {
     if (!ok) return;
-    if (c == '\n') serial_putc('\r');
-    if (c == '\b') { serial_putc(8); serial_putc(' '); }  /* erase on terminals */
-    for (int i = 0; i < 100000 && !(inb(COM1 + 5) & 0x20); i++) ;
-    outb(COM1, (u8)c);
+    if (c == '\n') raw_putc('\r');
+    /* erase on terminals: back, blank, back. (This used to call serial_putc('\b')
+       from inside itself, which recursed until the stack overflowed.) */
+    if (c == '\b') { raw_putc('\b'); raw_putc(' '); }
+    raw_putc((u8)c);
 }
 
 int serial_tryget(void) {

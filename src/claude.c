@@ -349,7 +349,7 @@ static int ask(const char *q, size_t qlen, const char *extra, size_t elen) {
 
 static int chat(void) {
     sh_cprintf(LCYAN, "claude");
-    sh_printf(" - Claude is in your terminal. It can run commands here when you allow it.\n");
+    sh_printf(" - Claude is in your terminal, and can run commands when you allow it.\n");
     sh_cprintf(DGRAY, "/new resets the conversation, /exit or Ctrl+C leaves\n");
     static char line[LINE];
     for (;;) {
