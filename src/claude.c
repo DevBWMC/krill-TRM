@@ -386,12 +386,7 @@ static int account(int argc, char **argv) {
     if (!strcmp(argv[1], "status")) return bridge_say('S', 0, 0);
     if (!strcmp(argv[1], "logout")) return bridge_say('X', 0, 0);
 
-    if (argc > 3 || (argc == 3 && strchr(argv[2], '@'))) {
-        sh_err("claude login: Claude doesn't sign in with an email and password\n");
-        sh_printf("  use an API key from platform.claude.com/settings/keys:  claude login\n");
-        sh_printf("  or press Enter at the key prompt to sign in with a browser on the host\n");
-        return 2;
-    }
+    if (argc > 3) { sh_err("usage: claude login [api-key]\n"); return 2; }
     if (argc == 3) return bridge_say('L', argv[2], strlen(argv[2]));
 
     static char key[200];

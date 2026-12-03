@@ -71,7 +71,7 @@ krill:~$ claude status         # which credential is in use, and whether it work
 krill:~$ claude logout         # forget the key Krill saved
 ```
 
-Claude doesn't sign in with an email and password. Use an API key from [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys), or the browser sign-in, which needs Anthropic's `ant` CLI on the host. The bridge checks a key with the API before saving it, then stores it on the host in `~/.config/krill-os/api-key`, readable only by you. A saved key takes priority over `ANTHROPIC_API_KEY` and `ant auth login` credentials already set up on the host.
+Use an API key from [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys), or the browser sign-in, which needs Anthropic's `ant` CLI on the host. The bridge checks a key with the API before saving it, then stores it on the host in `~/.config/krill-os/api-key`, readable only by you. A saved key takes priority over `ANTHROPIC_API_KEY` and `ant auth login` credentials already set up on the host.
 
 **How it reaches Claude:** Krill has no network stack. It talks over its second serial port (COM2). QEMU exposes that port as a socket, and `tools/claude-bridge.py` on the host relays it to the Claude API (`claude-opus-5-5`). `make run` and the launcher start the bridge for you. It needs [uv](https://docs.astral.sh/uv/) on the host.
 
