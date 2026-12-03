@@ -1,24 +1,36 @@
-/* claude: talk to Claude through COM2.
+/* claude: Claude in the Krill terminal, through COM2.
  *
  * Krill has no network stack, so a host-side bridge (tools/claude-bridge.py)
  * sits on the other end of the second serial port and calls the Claude API.
+ * Claude can answer, and with the user's OK run commands in this shell and
+ * write files.
  *
- * Wire protocol (8-bit, COM2 @ 115200):
- *   krill -> host   <type><payload>EOT     type: P ping, Q question, N new chat
- *                   CAN                    stop the current answer
- *   host  -> krill  ACK                    reply to a ping
- *                   <text...>EOT           an answer, streamed as it's written
- *                   NAK<message>EOT        an error
+ * Wire protocol (8-bit, COM2 @ 115200). Fields inside a frame split on RS (0x1E).
+ *   krill -> host   P EOT                      ping
+ *                   N EOT                      new conversation
+ *                   Q cwd RS question EOT      ask
+ *                   O status RS cwd RS output EOT   result of a tool request
+ *                   D EOT                      the user declined a tool request
+ *                   CAN                        stop the current answer
+ *   host  -> krill  ACK                        pong (also sent when the bridge connects)
+ *                   text...                    an answer, streamed as it's written
+ *                   SOH R command EOT          please run this command line
+ *                   SOH W path RS content EOT  please write this file
+ *                   NAK message                an error (the rest of the answer)
+ *                   EOT                        end of the answer
  */
 #include "shell.h"
 
 #define COM2 0x2F8
+#define SOH  0x01
 #define EOT  0x04
 #define ACK  0x06
 #define NAK  0x15
 #define CAN  0x18
+#define RS   0x1E
 
-static int present;
+static int present, busy, auto_ok;
+static volatile int online;
 static volatile u8 rx[4096];
 static volatile u32 rx_head, rx_tail;
 
@@ -26,6 +38,7 @@ static void com2_irq(struct regs *r) {
     (void)r;
     while (inb(COM2 + 5) & 1) {
         u8 c = inb(COM2);
+        if (c == ACK) online = 1;
         u32 n = (rx_head + 1) % sizeof rx;
         if (n != rx_tail) { rx[rx_head] = c; rx_head = n; }
     }
@@ -44,6 +57,8 @@ void claude_init(void) {
     irq_install(3, com2_irq);
     outb(COM2 + 1, 0x01);   /* interrupt on received data */
 }
+
+int claude_online(void) { return online; }
 
 static void tx(u8 c) {
     for (int i = 0; i < 1000000 && !(inb(COM2 + 5) & 0x20); i++) ;
@@ -67,27 +82,32 @@ static int rx_wait(u32 ms) {
     }
 }
 
+static void tx_data(const char *s, size_t n) {
+    for (size_t i = 0; i < n; i++) if (s[i] != EOT && s[i] != CAN) tx((u8)s[i]);
+}
+
 static void send(char type, const char *a, size_t alen, const char *b, size_t blen) {
     tx((u8)type);
-    for (size_t i = 0; i < alen; i++) if (a[i] != EOT && a[i] != CAN) tx((u8)a[i]);
-    for (size_t i = 0; i < blen; i++) if (b[i] != EOT && b[i] != CAN) tx((u8)b[i]);
+    tx_data(a, alen);
+    tx_data(b, blen);
     tx(EOT);
 }
 
 static int bridge_up(void) {
-    if (!present) return 0;
+    if (!present) return online = 0;
     rx_tail = rx_head;
     tx('P'); tx(EOT);
-    for (int c; (c = rx_wait(400)) >= 0; ) if (c == ACK) return 1;
-    return 0;
+    for (int c; (c = rx_wait(400)) >= 0; ) if (c == ACK) return online = 1;
+    return online = 0;
 }
 
 static void no_bridge(void) {
     sh_err("claude: no bridge on COM2\n");
-    sh_printf("  start Krill with the bridge on the host:  make run-claude\n");
+    sh_printf("  start Krill with the bridge on the host:  make run\n");
 }
 
-/* word-wrapping printer for the screen */
+/* ================= word-wrapping printer ================= */
+
 static int col, wrapped;
 static char word[80];
 static int wlen;
@@ -96,9 +116,9 @@ static void flush_word(void) {
     if (!wlen) return;
     if (col && col + wlen > 79) { sh_putc('\n'); col = 0; wrapped = 1; }
     sh_write(word, wlen);
-    wrapped = 0;
     col += wlen;
     wlen = 0;
+    wrapped = 0;
 }
 
 static void out_char(char c) {
@@ -115,24 +135,149 @@ static void out_char(char c) {
     if (wlen == 79) flush_word();
 }
 
+static void end_line(void) {
+    flush_word();
+    if (col) { sh_putc('\n'); col = 0; }
+}
+
+/* ================= tools ================= */
+
+/* ask before Claude acts; 1 yes, 0 no, -1 Ctrl+C */
+static int confirm(void) {
+    if (auto_ok) return 1;
+    cprintf(DGRAY, "    allow? ");
+    cprintf(YELLOW, "y"); cprintf(DGRAY, "es / ");
+    cprintf(YELLOW, "n"); cprintf(DGRAY, "o / ");
+    cprintf(YELLOW, "a"); cprintf(DGRAY, "lways (this chat) ");
+    for (;;) {
+        int c = kbd_getc();
+        if (c == 'y' || c == 'Y' || c == '\n') { cprintf(LGREEN, "yes\n"); return 1; }
+        if (c == 'a' || c == 'A') { cprintf(LGREEN, "always\n"); auto_ok = 1; return 1; }
+        if (c == 'n' || c == 'N' || c == KEY_ESC) { cprintf(LRED, "no\n"); return 0; }
+        if (c == 3) { cprintf(DGRAY, "^C\n"); return -1; }
+    }
+}
+
+static void show_output(const char *s, size_t n) {
+    int lines = 0, shown = 0;
+    for (size_t i = 0; i < n; i++) if (s[i] == '\n' || i == n - 1) lines++;
+    for (size_t i = 0; i < n && shown < 6; shown++) {
+        size_t e = i;
+        while (e < n && s[e] != '\n') e++;
+        char buf[80];
+        size_t l = e - i > 74 ? 74 : e - i;
+        memcpy(buf, s + i, l); buf[l] = 0;
+        cprintf(DGRAY, "    %s\n", buf);
+        i = e + 1;
+    }
+    if (lines > shown) cprintf(DGRAY, "    ... %d more lines\n", lines - shown);
+}
+
+/* Ctrl+C sends CAN first, so the bridge stops before it reads the refusal */
+static void decline(int ok) {
+    if (ok < 0) tx(CAN);
+    send('D', 0, 0, 0, 0);
+}
+
+static const char *const interactive[] = { "claude", "edit", "swim", "watch", "yes", NULL };
+
+static void reply(int status, const char *out, size_t n) {
+    char head[FS_PATH + 24];
+    int hl = ksnprintf(head, sizeof head, "%d%c%s%c", status, RS, sh_cwd, RS);
+    if (n > 8000) n = 8000;
+    send('O', head, hl, out, n);
+}
+
+/* returns -1 if the user pressed Ctrl+C */
+static int tool_run(char *cmd) {
+    while (*cmd == ' ') cmd++;
+    cprintf(LCYAN, "  \x10 run ");
+    cprintf(WHITE, "%s\n", cmd);
+    char first[24]; int i = 0;
+    while (cmd[i] && cmd[i] != ' ' && i < 23) { first[i] = cmd[i]; i++; }
+    first[i] = 0;
+    for (int k = 0; interactive[k]; k++)
+        if (!strcmp(first, interactive[k])) {
+            static const char msg[] = "not run: that command is interactive and can't run from claude";
+            cprintf(DGRAY, "    (interactive - skipped)\n");
+            reply(1, msg, sizeof msg - 1);
+            return 0;
+        }
+    int ok = confirm();
+    if (ok <= 0) { decline(ok); return ok; }
+    size_t len; int rc;
+    char *out = sh_capture(cmd, &len, &rc);
+    show_output(out, len);
+    if (rc) cprintf(LRED, "    exit %d\n", rc);
+    reply(rc, out, len);
+    kfree(out);
+    return 0;
+}
+
+static int tool_write(char *body, size_t n) {
+    size_t s = 0;
+    while (s < n && body[s] != RS) s++;
+    if (s == n) { reply(1, "bad request", 11); return 0; }
+    body[s] = 0;
+    const char *content = body + s + 1;
+    size_t clen = n - s - 1;
+    cprintf(LCYAN, "  \x10 write ");
+    cprintf(WHITE, "%s", body);
+    cprintf(DGRAY, " (%u bytes)\n", clen);
+    show_output(content, clen);
+    int ok = confirm();
+    if (ok <= 0) { decline(ok); return ok; }
+    char p[FS_PATH], msg[FS_PATH + 48];
+    int e = sh_resolve(body, p);
+    if (!e) e = fs_write(p, content, clen, 0);
+    int ml = e ? ksnprintf(msg, sizeof msg, "error: %s", fs_strerror(e))
+               : ksnprintf(msg, sizeof msg, "wrote %u bytes to %s", clen, p);
+    if (e) cprintf(LRED, "    %s\n", msg);
+    reply(e ? 1 : 0, msg, ml);
+    return 0;
+}
+
+/* read a host request after SOH and carry it out; -1 if the user cancelled */
+static int tool_request(void) {
+    size_t cap = 1024, n = 0;
+    char *b = kmalloc(cap);
+    for (;;) {
+        int c = rx_wait(5000);
+        if (c < 0 || c == EOT) break;
+        if (n + 2 > cap) {
+            if (cap >= 65536) continue;      /* too big: drop the rest */
+            cap *= 2; b = krealloc(b, cap);
+        }
+        b[n++] = (char)c;
+    }
+    b[n] = 0;
+    end_line();
+    int rc = 0;
+    if (n && b[0] == 'R') rc = tool_run(b + 1);
+    else if (n && b[0] == 'W') rc = tool_write(b + 1, n - 1);
+    else send('D', 0, 0, 0, 0);
+    kfree(b);
+    return rc;
+}
+
+/* ================= answers ================= */
+
 static const char spin[] = "|/-\\";
 
 /* read one answer until EOT; returns 0 ok, 1 error, 130 interrupted, -1 lost bridge */
 static int read_answer(void) {
-    int x, y, first = 1, err = 0, cancelled = 0, frame = 0;
+    int x, y, waiting = 1, err = 0, cancelled = 0, frame = 0;
     u32 last = timer_ticks(), spun = last;
     col = wlen = wrapped = 0;
-    vga_get_pos(&x, &y);
-    if (sh_tty()) vga_putat(x, y, spin[0], ATTR(DGRAY, sh_theme->bg));
     for (;;) {
         int k = kbd_trygetc();
         if (k == 3 && !cancelled) { tx(CAN); cancelled = 1; last = timer_ticks(); }
         int c = rx_get();
         if (c < 0) {
             /* thinking can take a while, but a cancel should end quickly */
-            if (cancelled && timer_ticks() - last > 5 * HZ) return 130;
+            if (cancelled && timer_ticks() - last > 5 * HZ) break;
             if (timer_ticks() - last > 600 * HZ) return -1;
-            if (first && sh_tty() && timer_ticks() - spun >= HZ / 8) {
+            if (waiting && sh_tty() && timer_ticks() - spun >= HZ / 8) {
                 spun = timer_ticks();
                 vga_get_pos(&x, &y);
                 vga_putat(x, y, spin[++frame % 4], ATTR(DGRAY, sh_theme->bg));
@@ -141,15 +286,20 @@ static int read_answer(void) {
             continue;
         }
         last = timer_ticks();
-        if (first && sh_tty()) { vga_get_pos(&x, &y); vga_putat(x, y, ' ', ATTR(sh_theme->fg, sh_theme->bg)); }
-        first = 0;
+        if (waiting && sh_tty()) { vga_get_pos(&x, &y); vga_putat(x, y, ' ', ATTR(sh_theme->fg, sh_theme->bg)); }
+        waiting = 0;
         if (c == EOT) break;
         if (c == ACK) continue;
-        if (c == NAK) { err = 1; flush_word(); sh_cprintf(LRED, "error: "); vga_setcolor(LRED, sh_theme->bg); continue; }
+        if (c == SOH) {
+            if (tool_request() < 0) cancelled = 1;
+            last = timer_ticks();
+            waiting = 1;        /* Claude reads the result and thinks again */
+            continue;
+        }
+        if (c == NAK) { err = 1; end_line(); sh_cprintf(LRED, "error: "); vga_setcolor(LRED, sh_theme->bg); continue; }
         out_char((char)c);
     }
-    flush_word();
-    if (col) sh_putc('\n');
+    end_line();
     if (err) vga_setcolor(sh_theme->fg, sh_theme->bg);
     if (cancelled) { cprintf(DGRAY, "^C\n"); return 130; }
     return err;
@@ -169,16 +319,21 @@ static int chat_line(char *buf, int max) {
 }
 
 static int ask(const char *q, size_t qlen, const char *extra, size_t elen) {
-    send('Q', q, qlen, extra, elen);
+    tx('Q');
+    tx_data(sh_cwd, strlen(sh_cwd));
+    tx(RS);
+    tx_data(q, qlen);
+    tx_data(extra, elen);
+    tx(EOT);
     int rc = read_answer();
-    if (rc < 0) { sh_err("claude: lost the bridge\n"); return 1; }
+    if (rc < 0) { sh_err("claude: lost the bridge\n"); online = 0; return 1; }
     return rc;
 }
 
 static int chat(void) {
     sh_cprintf(LCYAN, "claude");
-    sh_printf(" - chatting with Claude over COM2. ");
-    sh_cprintf(DGRAY, "/new resets, /exit or Ctrl+C leaves\n");
+    sh_printf(" - Claude is in your terminal. It can run commands here when you allow it.\n");
+    sh_cprintf(DGRAY, "/new resets the conversation, /exit or Ctrl+C leaves\n");
     static char line[LINE];
     for (;;) {
         sh_cprintf(YELLOW, "\nyou> ");
@@ -187,17 +342,17 @@ static int chat(void) {
         vga_setcolor(sh_theme->fg, sh_theme->bg);
         if (n < 0 || !strcmp(line, "/exit") || !strcmp(line, "/quit")) return 0;
         if (!n) continue;
-        if (!strcmp(line, "/new")) { send('N', 0, 0, 0, 0); sh_cprintf(DGRAY, "(new conversation)\n"); continue; }
+        if (!strcmp(line, "/new")) { send('N', 0, 0, 0, 0); auto_ok = 0; sh_cprintf(DGRAY, "(new conversation)\n"); continue; }
         sh_cprintf(LCYAN, "claude> ");
         if (ask(line, n, 0, 0) == 1 && !bridge_up()) return 1;
     }
 }
 
-int c_claude(int argc, char **argv) {
+static int claude_main(int argc, char **argv) {
     int first = 1;
     if (argc > 1 && (!strcmp(argv[1], "-n") || !strcmp(argv[1], "--new"))) first = 2;
     if (!bridge_up()) { no_bridge(); return 1; }
-    if (first == 2) send('N', 0, 0, 0, 0);
+    if (first == 2) { send('N', 0, 0, 0, 0); auto_ok = 0; }
 
     if (argc <= first && !sh_in) {
         if (first == 2 && argc == 2 && !sh_tty()) return 0;
@@ -227,4 +382,19 @@ int c_claude(int argc, char **argv) {
     } else rc = ask(q, qlen, 0, 0);
     kfree(q);
     return rc;
+}
+
+int c_claude(int argc, char **argv) {
+    if (busy) { sh_err("claude: already running\n"); return 1; }
+    busy = 1;
+    int rc = claude_main(argc, argv);
+    busy = 0;
+    return rc;
+}
+
+/* "? question" at the prompt */
+int claude_quick(const char *q) {
+    while (*q == ' ') q++;
+    char *argv[3] = { "claude", (char *)q, NULL };
+    return c_claude(*q ? 2 : 1, argv);
 }

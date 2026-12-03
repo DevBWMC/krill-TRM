@@ -27,6 +27,7 @@ void sh_display_path(const char *path, char *out, size_t n);
 int  sh_run_line(const char *line, int depth);
 int  sh_run_script(const char *path, int depth);
 int  sh_interrupted(void);
+char *sh_capture(const char *line, size_t *len, int *rc);   /* caller frees */
 
 const char *env_get(const char *name);
 int  env_set(const char *name, const char *val);

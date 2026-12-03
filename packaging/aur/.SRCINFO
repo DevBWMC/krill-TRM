@@ -11,6 +11,7 @@ pkgbase = krill-os
 	depends = qemu-system-x86
 	depends = qemu-ui-gtk
 	depends = python
+	optdepends = uv: Claude in the terminal (the claude command)
 	options = !strip
 	options = !debug
 	options = !lto

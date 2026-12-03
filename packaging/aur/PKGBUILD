@@ -8,6 +8,7 @@ _repo=krill-TRM
 url="https://github.com/DevBWMC/$_repo"
 license=('MIT')
 depends=('qemu-system-x86' 'qemu-ui-gtk' 'python')
+optdepends=('uv: Claude in the terminal (the claude command)')
 makedepends=('gcc' 'binutils' 'make')
 options=('!strip' '!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
@@ -22,6 +23,9 @@ package() {
   cd "$_repo-$pkgver"
   install -Dm644 build/krill.elf "$pkgdir/usr/lib/krill-os/krill.elf"
   install -Dm755 packaging/krill-os "$pkgdir/usr/bin/krill-os"
+  if [ -f tools/claude-bridge.py ]; then   # from 0.3: Claude in the terminal (needs uv)
+    install -Dm755 tools/claude-bridge.py "$pkgdir/usr/lib/krill-os/claude-bridge.py"
+  fi
   install -Dm644 packaging/krill-os.desktop "$pkgdir/usr/share/applications/krill-os.desktop"
   install -Dm644 packaging/krill-os.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/krill-os.png"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"

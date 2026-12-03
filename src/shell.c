@@ -11,7 +11,7 @@ size_t sh_inlen;
 /* ================= output ================= */
 
 struct obuf { char *b; size_t len, cap; };
-static struct obuf *cap_out;
+static struct obuf *cap_out, *cap_err;
 
 static void ob_append(struct obuf *o, const char *s, size_t n) {
     if (o->len + n + 1 > o->cap) {
@@ -53,7 +53,22 @@ void sh_err(const char *fmt, ...) {
     char buf[512]; va_list ap; va_start(ap, fmt);
     kvsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
-    cprintf(sh_theme->err, "%s", buf);
+    if (cap_err) ob_append(cap_err, buf, strlen(buf));
+    else cprintf(sh_theme->err, "%s", buf);
+}
+
+/* run a line with stdout and stderr collected into a buffer (for claude) */
+char *sh_capture(const char *line, size_t *len, int *rc) {
+    struct obuf ob = {0}, *so = cap_out, *se = cap_err;
+    const char *si = sh_in; size_t sl = sh_inlen;
+    cap_out = cap_err = &ob;
+    sh_in = NULL; sh_inlen = 0;
+    *rc = sh_run_line(line, 1);
+    cap_out = so; cap_err = se;
+    sh_in = si; sh_inlen = sl;
+    if (!ob.b) ob_append(&ob, "", 0);
+    *len = ob.len;
+    return ob.b;
 }
 
 /* ================= input helpers ================= */
@@ -396,7 +411,8 @@ static int run_simple(int argc, char **argv, int depth) {
         if (strchr(argv[0], '/') || (l > 4 && !strcmp(p + l - 4, ".ksh"))) return sh_run_script(p, depth + 1);
     }
     sh_err("ksh: %s: command not found", argv[0]);
-    cprintf(DGRAY, "  (try 'help')\n");
+    if (cap_err) sh_err("\n");
+    else cprintf(DGRAY, "  (try 'help')\n");
     return 127;
 }
 
@@ -558,6 +574,11 @@ void sh_status_draw(void) {
               up / 3600, (up / 60) % 60, up % 60, (heap_used() + 1023) / 1024, fs_count(),
               kbd_caps() ? " \xB3 CAPS" : "");
     vga_strat(x, 0, s, bar);
+    if (claude_online()) {
+        x += strlen(s);
+        vga_strat(x, 0, " \xB3 ", bar);
+        vga_strat(x + 3, 0, "\x04 claude", ATTR(LCYAN, th->bar_bg));
+    }
     int y, mo, d, h, mi, se;
     rtc_read(&y, &mo, &d, &h, &mi, &se);
     ksnprintf(s, sizeof s, " %02d:%02d:%02d ", h, mi, se);
@@ -794,7 +815,8 @@ static void banner(void) {
     cprintf(LRED,   " | |/ /_ __(_) | |\n");
     cprintf(PINK,   " | ' /| '__| | | |");  cprintf(th->fg, "   advanced terminal, v" KRILL_VERSION "\n");
     cprintf(PINK,   " | . \\| |  | | | |"); cprintf(DGRAY, "   pipes, redirects, globs, scripts, Tab, Ctrl+R\n");
-    cprintf(YELLOW, " |_|\\_\\_|  |_|_|_|");  cprintf(DGRAY, "   PgUp/PgDn scrollback, 'help' for everything\n\n");
+    cprintf(YELLOW, " |_|\\_\\_|  |_|_|_|");  cprintf(DGRAY, "   PgUp/PgDn scrollback, 'help' for everything\n");
+    cprintf(LCYAN,  "                     ? <question>"); cprintf(DGRAY, " asks Claude, who lives here too\n\n");
 }
 
 void shell_run(void) {
@@ -814,6 +836,7 @@ void shell_run(void) {
     for (;;) {
         sh_status_draw();
         if (readline(line) < 0) { sh_status = 130; continue; }
+        if (line[0] == '?') { hist_add(line); sh_status = claude_quick(line + 1); continue; }
         int r = hist_expand(line, exp, sizeof exp);
         if (r < 0) { sh_err("ksh: event not found\n"); sh_status = 1; continue; }
         if (r > 0) cprintf(DGRAY, "%s\n", exp);

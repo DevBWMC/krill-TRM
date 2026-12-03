@@ -136,6 +136,8 @@ const char *fs_strerror(int err);
 
 /* claude.c */
 void claude_init(void);
+int  claude_online(void);
+int  claude_quick(const char *question);
 
 /* shell */
 void shell_run(void);
