@@ -8,7 +8,7 @@ typedef unsigned long long u64;
 typedef unsigned int   size_t;
 #define NULL ((void *)0)
 
-#define KRILL_VERSION "0.2"
+#define KRILL_VERSION "0.3"
 
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0, %1" :: "a"(v), "Nd"(p)); }
 static inline u8   inb(u16 p)        { u8 r; __asm__ volatile("inb %1, %0" : "=a"(r) : "Nd"(p)); return r; }

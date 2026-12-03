@@ -96,9 +96,11 @@ krill:~$ claude logout             # stop using the key or subscription
 
 ## Install (Arch / Omarchy)
 ```sh
-git clone https://github.com/DevBWMC/krill-TRM && cd krill-TRM/packaging/aur
-makepkg -si          # installs the "Krill OS" app with its launcher icon
+git clone https://github.com/DevBWMC/krill-TRM && cd krill-TRM
+bin/install          # builds this checkout and installs the "Krill" app with its launcher icon
 ```
+
+`bin/install` packages the code you have checked out (`pkgbuild/PKGBUILD`); run it again after pulling changes. `packaging/aur/` builds tagged releases instead.
 
 ## Build & run
 Needs `gcc` (with 32-bit support), `ld`, `make`, and QEMU (`sudo pacman -S qemu-system-x86 qemu-ui-gtk`).

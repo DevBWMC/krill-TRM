@@ -1,0 +1,32 @@
+# Builds Krill from this checkout (bin/install runs it), so the app in the
+# launcher is always the code in front of you. packaging/aur/ builds releases.
+pkgname=krill-os
+pkgver=0.3.0
+pkgrel=1
+pkgdesc="Krill, a tiny 32-bit hobby OS with an advanced terminal and Claude, booted in QEMU"
+arch=('x86_64')
+url="https://github.com/DevBWMC/krill-TRM"
+license=('MIT')
+depends=('qemu-system-x86' 'qemu-ui-gtk' 'python')
+optdepends=('uv: Claude in the terminal (the claude command)')
+makedepends=('gcc' 'binutils' 'make')
+options=('!strip' '!debug' '!lto')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/.."
+  make
+}
+
+package() {
+  cd "$startdir/.."
+  install -Dm644 build/krill.elf "$pkgdir/usr/lib/krill-os/krill.elf"
+  install -Dm755 tools/claude-bridge.py "$pkgdir/usr/lib/krill-os/claude-bridge.py"
+  install -Dm755 tools/krill-mcp.py "$pkgdir/usr/lib/krill-os/krill-mcp.py"
+  install -Dm755 packaging/krill-os "$pkgdir/usr/bin/krill-os"
+  install -Dm644 packaging/krill-os.desktop "$pkgdir/usr/share/applications/krill-os.desktop"
+  install -Dm644 packaging/krill-os.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/krill-os.png"
+  install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

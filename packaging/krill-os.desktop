@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Krill OS
+Name=Krill
 GenericName=Hobby operating system
 Comment=Boot Krill, a tiny OS with an advanced terminal, in QEMU
 Exec=krill-os

@@ -1,2 +1,4 @@
 build/
 *.pkg.tar.zst
+pkgbuild/pkg/
+pkgbuild/src/
