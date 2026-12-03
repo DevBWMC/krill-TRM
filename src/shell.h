@@ -47,6 +47,7 @@ struct cmd { const char *name, *usage, *help; int (*fn)(int argc, char **argv); 
 extern const struct cmd sh_cmds[];
 extern const int sh_ncmds;
 const struct cmd *sh_find_cmd(const char *name);
+int  sh_hidden_cmd(int argc, char **argv);   /* easter eggs; -1 if none */
 
 /* themes */
 struct theme { const char *name; u8 fg, bg, bar_fg, bar_bg, acc_fg, acc_bg, user, path, ok, err; };
