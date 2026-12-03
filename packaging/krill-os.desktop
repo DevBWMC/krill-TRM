@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Krill OS
+GenericName=Hobby operating system
+Comment=Boot Krill, a tiny OS with an advanced terminal, in QEMU
+Exec=krill-os
+Icon=krill-os
+Terminal=false
+Categories=System;Emulator;
+StartupWMClass=qemu
+Keywords=krill;os;qemu;terminal;
