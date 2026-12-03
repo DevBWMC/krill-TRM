@@ -102,6 +102,10 @@ void rtc_read(int *y, int *mo, int *d, int *h, int *mi, int *s);
 void kbd_init(void);
 int  kbd_getc(void);      /* blocks */
 int  kbd_trygetc(void);   /* -1 if none */
+void kbd_unget(int c);
+int  kbd_stash(int *keys, int max);
+void kbd_restore(const int *keys, int n);
+int  kbd_take_ctrl_c(void);   /* consumes a pending Ctrl+C, keeps other keys */
 int  kbd_caps(void);
 extern void (*kbd_idle_hook)(void);
 

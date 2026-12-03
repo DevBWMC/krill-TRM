@@ -142,9 +142,24 @@ static void end_line(void) {
 
 /* ================= tools ================= */
 
-/* ask before Claude acts; 1 yes, 0 no, -1 Ctrl+C */
+/* ask before Claude acts; 1 yes, 0 no, -1 Ctrl+C.
+   Keys typed before the question appeared can't answer it: they're set aside and
+   handed back afterwards, along with any other keys pressed while it waits. */
+static int typed[128], ntyped;
+
+static void keep_key(int c) { if (ntyped < 128) typed[ntyped++] = c; }
+
+static int ask_key(void);
+
 static int confirm(void) {
     if (auto_ok) return 1;
+    ntyped = kbd_stash(typed, 128);
+    int r = ask_key();
+    kbd_restore(typed, ntyped);
+    return r;
+}
+
+static int ask_key(void) {
     cprintf(DGRAY, "    allow? ");
     cprintf(YELLOW, "y"); cprintf(DGRAY, "es / ");
     cprintf(YELLOW, "n"); cprintf(DGRAY, "o / ");
@@ -155,6 +170,7 @@ static int confirm(void) {
         if (c == 'a' || c == 'A') { cprintf(LGREEN, "always\n"); auto_ok = 1; return 1; }
         if (c == 'n' || c == 'N' || c == KEY_ESC) { cprintf(LRED, "no\n"); return 0; }
         if (c == 3) { cprintf(DGRAY, "^C\n"); return -1; }
+        keep_key(c);
     }
 }
 
@@ -270,8 +286,9 @@ static int read_answer(void) {
     u32 last = timer_ticks(), spun = last;
     col = wlen = wrapped = 0;
     for (;;) {
-        int k = kbd_trygetc();
-        if (k == 3 && !cancelled) { tx(CAN); cancelled = 1; last = timer_ticks(); }
+        /* only Ctrl+C means something here; anything else typed ahead stays
+           queued for the next prompt instead of being thrown away */
+        if (kbd_take_ctrl_c() && !cancelled) { tx(CAN); cancelled = 1; last = timer_ticks(); }
         int c = rx_get();
         if (c < 0) {
             /* thinking can take a while, but a cancel should end quickly */

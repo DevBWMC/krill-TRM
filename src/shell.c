@@ -118,11 +118,8 @@ void sh_display_path(const char *path, char *out, size_t n) {
     else strncpy(out, path, n);
 }
 
-int sh_interrupted(void) {
-    int c;
-    while ((c = kbd_trygetc()) >= 0) if (c == 3) return 1;
-    return 0;
-}
+/* Ctrl+C check that doesn't eat what the user is typing ahead */
+int sh_interrupted(void) { return kbd_take_ctrl_c(); }
 
 /* ================= variables & aliases ================= */
 
