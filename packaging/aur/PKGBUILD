@@ -1,8 +1,8 @@
 # Maintainer: DevBWMC <https://github.com/DevBWMC>
 pkgname=krill-os
-pkgver=0.2
-pkgrel=2
-pkgdesc="Krill, a tiny 32-bit hobby OS with an advanced terminal, booted in QEMU"
+pkgver=0.3
+pkgrel=1
+pkgdesc="Krill, a tiny 32-bit hobby OS with an advanced terminal and Claude, booted in QEMU"
 arch=('x86_64')
 _repo=krill-TRM
 url="https://github.com/DevBWMC/$_repo"
@@ -12,7 +12,7 @@ optdepends=('uv: Claude in the terminal (the claude command)')
 makedepends=('gcc' 'binutils' 'make')
 options=('!strip' '!debug' '!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('309ff1e170eea21b53c2de1139cbfc4d102cd1df880adf73747c158116694880')
+sha256sums=('394b25690414143ed3f8fa6713731158b0484003b5c4ace234217a01a38d0f61')
 
 build() {
   cd "$_repo-$pkgver"
@@ -23,10 +23,8 @@ package() {
   cd "$_repo-$pkgver"
   install -Dm644 build/krill.elf "$pkgdir/usr/lib/krill-os/krill.elf"
   install -Dm755 packaging/krill-os "$pkgdir/usr/bin/krill-os"
-  if [ -f tools/claude-bridge.py ]; then   # from 0.3: Claude in the terminal (needs uv)
-    install -Dm755 tools/claude-bridge.py "$pkgdir/usr/lib/krill-os/claude-bridge.py"
-    install -Dm755 tools/krill-mcp.py "$pkgdir/usr/lib/krill-os/krill-mcp.py"
-  fi
+  install -Dm755 tools/claude-bridge.py "$pkgdir/usr/lib/krill-os/claude-bridge.py"
+  install -Dm755 tools/krill-mcp.py "$pkgdir/usr/lib/krill-os/krill-mcp.py"
   install -Dm644 packaging/krill-os.desktop "$pkgdir/usr/share/applications/krill-os.desktop"
   install -Dm644 packaging/krill-os.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/krill-os.png"
   install -Dm644 README.md "$pkgdir/usr/share/doc/$pkgname/README.md"
