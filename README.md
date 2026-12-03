@@ -46,6 +46,12 @@ Try: `cat facts.txt | grep -i whale`, `sort -r facts.txt > s.txt && cat s.txt`, 
 - Heap with first-fit allocation and coalescing (`kmalloc`, `krealloc`, `kfree`)
 - **krillfs:** an in-memory directory tree (256 nodes)
 
+## Install (Arch / Omarchy)
+```sh
+git clone https://github.com/DevBWMC/krill-os && cd krill-os/packaging/aur
+makepkg -si          # installs the "Krill OS" app with its launcher icon
+```
+
 ## Build & run
 Needs `gcc` (with 32-bit support), `ld`, `make`, and QEMU (`sudo pacman -S qemu-system-x86 qemu-ui-gtk`).
 
