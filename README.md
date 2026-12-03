@@ -95,6 +95,14 @@ krill:~$ claude logout             # stop using the key or subscription
 - COM2 with an interrupt-driven receive buffer, for the Claude bridge
 
 ## Install (Arch / Omarchy)
+Download the app from the [latest release](https://github.com/DevBWMC/krill-TRM/releases/latest) and install it:
+
+```sh
+sudo pacman -U https://github.com/DevBWMC/krill-TRM/releases/download/v0.3/krill-os-0.3.0-1-x86_64.pkg.tar.zst
+```
+
+Or build and install the code you have checked out:
+
 ```sh
 git clone https://github.com/DevBWMC/krill-TRM && cd krill-TRM
 bin/install          # builds this checkout and installs the "Krill" app with its launcher icon
