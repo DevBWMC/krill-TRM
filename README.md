@@ -62,18 +62,28 @@ krill:~$ claude -n ...                  # start a fresh conversation
 
 Answers stream in as plain ASCII wrapped to the 80-column screen, and Ctrl+C stops one. The status bar shows `claude` while it's connected. "Always" lasts until you start a new conversation.
 
-**Logging in** happens inside Krill:
+**Logging in** happens inside Krill, with an API key or your Claude subscription:
 
 ```
-krill:~$ claude login          # paste an API key (hidden), or press Enter for a browser sign-in
-krill:~$ claude login <key>    # same, in one line (history keeps only "claude login ********")
-krill:~$ claude status         # which credential is in use, and whether it works
-krill:~$ claude logout         # forget the key Krill saved
+krill:~$ claude login              # paste an API key (hidden), or press Enter to use your subscription
+krill:~$ claude login subscription # use your Claude subscription (Pro, Max...) in one line
+krill:~$ claude login <key>        # an API key in one line (history keeps only "claude login ********")
+krill:~$ claude status             # which login is in use, and whether it works
+krill:~$ claude logout             # stop using the key or subscription
 ```
 
-Use an API key from [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys), or the browser sign-in, which needs Anthropic's `ant` CLI on the host. The bridge checks a key with the API before saving it, then stores it on the host in `~/.config/krill-os/api-key`, readable only by you. A saved key takes priority over `ANTHROPIC_API_KEY` and `ant auth login` credentials already set up on the host.
+- **Subscription:** the bridge runs your own, unmodified [Claude Code](https://code.claude.com) on the host (`claude -p`), which uses the login you made there with `/login`. Krill never sees or stores that login. Claude Code runs with its own tools, hooks and plugins turned off, and Krill's two tools are its only ones, through `tools/krill-mcp.py`. Usage counts against your plan, as it does in Claude Code.
+- **API key:** create one at [platform.claude.com/settings/keys](https://platform.claude.com/settings/keys). The bridge checks it with the API before saving it on the host in `~/.config/krill-os/api-key`, readable only by you. API usage is billed separately from claude.ai plans.
 
-**How it reaches Claude:** Krill has no network stack. It talks over its second serial port (COM2). QEMU exposes that port as a socket, and `tools/claude-bridge.py` on the host relays it to the Claude API (`claude-opus-5-5`). `make run` and the launcher start the bridge for you. It needs [uv](https://docs.astral.sh/uv/) on the host.
+**Token usage** shows up the way Claude Code shows it. While Claude thinks, the spinner counts seconds and tokens written. Each answer ends with a dim line, and the status bar keeps the running total for the conversation:
+
+```
+  ↑ 12.6k in  ↓ 255 out  │ context 4.2k  │ 9.0s          (status bar: ◆ claude 12.8k tok)
+```
+
+"In" counts everything Claude read for the answer, cached conversation included, across every step of a tool run. "Context" is how much of the conversation the last step saw.
+
+**How it reaches Claude:** Krill has no network stack. It talks over its second serial port (COM2). QEMU exposes that port as a socket, and `tools/claude-bridge.py` on the host relays it to Claude: the Claude API (`claude-opus-5-5`) with an API key, or Claude Code with your subscription. `make run` and the launcher start the bridge for you. It needs [uv](https://docs.astral.sh/uv/) on the host.
 
 ## Kernel
 - Multiboot kernel: GDT, IDT, remapped PIC, exception handler with a panic screen
@@ -113,4 +123,5 @@ make run-plain  # boots without Claude
 | `src/cmds.c` | all built-in commands |
 | `src/editor.c` | kedit, the full-screen editor |
 | `src/claude.c` | the `claude` command, tool approvals and the COM2 protocol |
-| `tools/claude-bridge.py` | host side: relays COM2 to the Claude API and runs the tool loop |
+| `tools/claude-bridge.py` | host side: relays COM2 to the Claude API (tool loop) or to Claude Code |
+| `tools/krill-mcp.py` | Krill's tools as an MCP server, for Claude Code in subscription mode |

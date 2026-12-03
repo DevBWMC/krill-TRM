@@ -575,6 +575,14 @@ void sh_status_draw(void) {
         x += strlen(s);
         vga_strat(x, 0, " \xB3 ", bar);
         vga_strat(x + 3, 0, "\x04 claude", ATTR(LCYAN, th->bar_bg));
+        u32 t = claude_tokens();
+        if (t) {   /* tokens used in this conversation, like Claude Code */
+            char k[16];
+            if (t < 1000) ksnprintf(k, sizeof k, " %u tok", t);
+            else if (t < 1000000) ksnprintf(k, sizeof k, " %u.%uk tok", t / 1000, (t % 1000) / 100);
+            else ksnprintf(k, sizeof k, " %u.%uM tok", t / 1000000, (t % 1000000) / 100000);
+            vga_strat(x + 11, 0, k, bar);
+        }
     }
     int y, mo, d, h, mi, se;
     rtc_read(&y, &mo, &d, &h, &mi, &se);
@@ -834,7 +842,7 @@ void shell_run(void) {
         sh_status_draw();
         if (readline(line) < 0) { sh_status = 130; continue; }
         if (line[0] == '?') { hist_add(line); sh_status = claude_quick(line + 1); continue; }
-        if (!strncmp(line, "claude login ", 13) && line[13] && line[13] != ' ') {
+        if (!strncmp(line, "claude login ", 13) && line[13] && line[13] != ' ' && strcmp(line + 13, "subscription")) {
             hist_add("claude login ********");   /* keep the key out of history */
             sh_status = sh_run_line(line, 0);
             continue;

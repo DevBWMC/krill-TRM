@@ -141,6 +141,7 @@ const char *fs_strerror(int err);
 /* claude.c */
 void claude_init(void);
 int  claude_online(void);
+u32  claude_tokens(void);   /* tokens used in this conversation */
 int  claude_quick(const char *question);
 
 /* shell */

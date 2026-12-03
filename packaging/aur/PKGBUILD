@@ -25,6 +25,7 @@ package() {
   install -Dm755 packaging/krill-os "$pkgdir/usr/bin/krill-os"
   if [ -f tools/claude-bridge.py ]; then   # from 0.3: Claude in the terminal (needs uv)
     install -Dm755 tools/claude-bridge.py "$pkgdir/usr/lib/krill-os/claude-bridge.py"
+    install -Dm755 tools/krill-mcp.py "$pkgdir/usr/lib/krill-os/krill-mcp.py"
   fi
   install -Dm644 packaging/krill-os.desktop "$pkgdir/usr/share/applications/krill-os.desktop"
   install -Dm644 packaging/krill-os.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/krill-os.png"

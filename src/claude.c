@@ -12,7 +12,7 @@
  *                   O status RS cwd RS output EOT   result of a tool request
  *                   D EOT                      the user declined a tool request
  *                   L key EOT                  log in with an API key   } the host answers
- *                   B EOT                      browser sign-in (ant)    } like a question:
+ *                   U EOT                      use the subscription     } like a question:
  *                   X EOT                      log out                  } text, or NAK text,
  *                   S EOT                      login status             } then EOT
  *                   CAN                        stop the current answer
@@ -20,6 +20,7 @@
  *                   text...                    an answer, streamed as it's written
  *                   SOH R command EOT          please run this command line
  *                   SOH W path RS content EOT  please write this file
+ *                   SOH T in out context EOT   tokens so far in this answer (no reply)
  *                   NAK message                an error (the rest of the answer)
  *                   EOT                        end of the answer
  */
@@ -63,6 +64,38 @@ void claude_init(void) {
 }
 
 int claude_online(void) { return online; }
+
+static void send(char type, const char *a, size_t alen, const char *b, size_t blen);
+
+/* token usage, like Claude Code shows it: this answer, and this conversation */
+static u32 tok_in, tok_out, tok_ctx, tok_seen, conv_tokens;
+static u32 conv_before;   /* conversation total before this answer */
+
+u32 claude_tokens(void) { return conv_tokens; }
+
+/* 950 -> "950", 12345 -> "12.3k", 2400000 -> "2.4M" */
+static const char *kfmt(u32 n, char *buf) {
+    if (n < 1000) ksnprintf(buf, 12, "%u", n);
+    else if (n < 1000000) ksnprintf(buf, 12, "%u.%uk", n / 1000, (n % 1000) / 100);
+    else ksnprintf(buf, 12, "%u.%uM", n / 1000000, (n % 1000000) / 100000);
+    return buf;
+}
+
+static void parse_usage(const char *p) {
+    u32 v[3] = {0, 0, 0};
+    for (int i = 0; i < 3; i++) {
+        while (*p == ' ') p++;
+        while (*p >= '0' && *p <= '9') v[i] = v[i] * 10 + (u32)(*p++ - '0');
+    }
+    tok_in = v[0]; tok_out = v[1]; tok_ctx = v[2]; tok_seen = 1;
+    conv_tokens = conv_before + tok_in + tok_out;
+}
+
+static void new_conversation(void) {
+    send('N', 0, 0, 0, 0);
+    auto_ok = 0;
+    conv_tokens = 0;
+}
 
 static void tx(u8 c) {
     for (int i = 0; i < 1000000 && !(inb(COM2 + 5) & 0x20); i++) ;
@@ -257,7 +290,8 @@ static int tool_write(char *body, size_t n) {
     return 0;
 }
 
-/* read a host request after SOH and carry it out; -1 if the user cancelled */
+/* read a host frame after SOH and carry it out; -1 if the user cancelled,
+   1 if it was only information (token counts) */
 static int tool_request(void) {
     size_t cap = 1024, n = 0;
     char *b = kmalloc(cap);
@@ -271,11 +305,14 @@ static int tool_request(void) {
         b[n++] = (char)c;
     }
     b[n] = 0;
-    end_line();
     int rc = 0;
-    if (n && b[0] == 'R') rc = tool_run(b + 1);
-    else if (n && b[0] == 'W') rc = tool_write(b + 1, n - 1);
-    else send('D', 0, 0, 0, 0);
+    if (n && b[0] == 'T') { parse_usage(b + 1); rc = 1; }      /* info only */
+    else {
+        end_line();
+        if (n && b[0] == 'R') rc = tool_run(b + 1);
+        else if (n && b[0] == 'W') rc = tool_write(b + 1, n - 1);
+        else send('D', 0, 0, 0, 0);
+    }
     kfree(b);
     return rc;
 }
@@ -285,10 +322,45 @@ static int tool_request(void) {
 static const char spin[] = "|/-\\";
 
 /* read one answer until EOT; returns 0 ok, 1 error, 130 interrupted, -1 lost bridge */
+static int spin_len;
+
+/* "| 12s  v 1.2k" after the cursor, without moving it */
+static void spin_draw(int frame, u32 started) {
+    int x, y;
+    vga_get_pos(&x, &y);
+    char s[40], k[12];
+    u32 secs = (timer_ticks() - started) / HZ;
+    int n = tok_seen ? ksnprintf(s, sizeof s, "%c %us  \x19 %s", spin[frame % 4], secs, kfmt(tok_out, k))
+                     : ksnprintf(s, sizeof s, "%c %us", spin[frame % 4], secs);
+    for (int i = 0; i < n && x + i < 80; i++)
+        vga_putat(x + i, y, s[i], ATTR(i ? DGRAY : LCYAN, sh_theme->bg));
+    spin_len = n;
+}
+
+static void spin_clear(void) {
+    int x, y;
+    vga_get_pos(&x, &y);
+    for (int i = 0; i < spin_len && x + i < 80; i++) vga_putat(x + i, y, ' ', ATTR(sh_theme->fg, sh_theme->bg));
+    spin_len = 0;
+}
+
+/* dim summary under an answer: tokens in/out, context size, time */
+static void usage_line(u32 started) {
+    if (!tok_seen || !sh_tty()) return;
+    char a[12], b[12], c[12], t[12];
+    u32 tenths = (timer_ticks() - started) * 10 / HZ;
+    ksnprintf(t, sizeof t, "%u.%us", tenths / 10, tenths % 10);
+    cprintf(DGRAY, "  \x18 %s in  \x19 %s out  \xB3 context %s  \xB3 %s\n",
+            kfmt(tok_in, a), kfmt(tok_out, b), kfmt(tok_ctx, c), t);
+}
+
 static int read_answer(void) {
-    int x, y, waiting = 1, err = 0, cancelled = 0, frame = 0;
-    u32 last = timer_ticks(), spun = last;
+    int waiting = 1, err = 0, cancelled = 0, frame = 0;
+    u32 last = timer_ticks(), spun = last, started = last;
     col = wlen = wrapped = 0;
+    tok_in = tok_out = tok_ctx = tok_seen = 0;
+    spin_len = 0;
+    conv_before = conv_tokens;
     for (;;) {
         /* only Ctrl+C means something here; anything else typed ahead stays
            queued for the next prompt instead of being thrown away */
@@ -300,29 +372,37 @@ static int read_answer(void) {
             if (timer_ticks() - last > 600 * HZ) return -1;
             if (waiting && sh_tty() && timer_ticks() - spun >= HZ / 8) {
                 spun = timer_ticks();
-                vga_get_pos(&x, &y);
-                vga_putat(x, y, spin[++frame % 4], ATTR(DGRAY, sh_theme->bg));
+                spin_draw(++frame, started);
             }
             __asm__ volatile("hlt");
             continue;
         }
         last = timer_ticks();
-        if (waiting && sh_tty()) { vga_get_pos(&x, &y); vga_putat(x, y, ' ', ATTR(sh_theme->fg, sh_theme->bg)); }
+        int was_waiting = waiting;
+        if (waiting && sh_tty()) spin_clear();
         waiting = 0;
         if (c == EOT) break;
         if (c == ACK) continue;
         if (c == SOH) {
-            if (tool_request() < 0) cancelled = 2;   /* the prompt already showed ^C */
+            int r = tool_request();
+            if (r < 0) cancelled = 2;   /* the prompt already showed ^C */
             last = timer_ticks();
-            waiting = 1;        /* Claude reads the result and thinks again */
+            waiting = r == 1 ? was_waiting : 1;   /* after a tool, Claude thinks again */
             continue;
         }
-        if (c == NAK) { err = 1; end_line(); sh_cprintf(LRED, "error: "); vga_setcolor(LRED, sh_theme->bg); continue; }
+        if (c == NAK) {
+            err = 1; end_line();
+            sh_cprintf(LRED, "error: "); col = 7;   /* so wrapping counts the prefix */
+            vga_setcolor(LRED, sh_theme->bg);
+            continue;
+        }
         out_char((char)c);
     }
+    if (spin_len) spin_clear();
     end_line();
     if (err) vga_setcolor(sh_theme->fg, sh_theme->bg);
     if (cancelled) { if (cancelled == 1) cprintf(DGRAY, "^C\n"); return 130; }
+    usage_line(started);
     return err;
 }
 
@@ -364,7 +444,7 @@ static int chat(void) {
         vga_setcolor(sh_theme->fg, sh_theme->bg);
         if (n < 0 || !strcmp(line, "/exit") || !strcmp(line, "/quit")) return 0;
         if (!n) continue;
-        if (!strcmp(line, "/new")) { send('N', 0, 0, 0, 0); auto_ok = 0; sh_cprintf(DGRAY, "(new conversation)\n"); continue; }
+        if (!strcmp(line, "/new")) { new_conversation(); sh_cprintf(DGRAY, "(new conversation)\n"); continue; }
         sh_cprintf(LCYAN, "claude> ");
         if (ask(line, n, 0, 0) == 1 && !bridge_up()) return 1;
     }
@@ -386,16 +466,17 @@ static int account(int argc, char **argv) {
     if (!strcmp(argv[1], "status")) return bridge_say('S', 0, 0);
     if (!strcmp(argv[1], "logout")) return bridge_say('X', 0, 0);
 
-    if (argc > 3) { sh_err("usage: claude login [api-key]\n"); return 2; }
+    if (argc > 3) { sh_err("usage: claude login [api-key | subscription]\n"); return 2; }
+    if (argc == 3 && !strcmp(argv[2], "subscription")) return bridge_say('U', 0, 0);
     if (argc == 3) return bridge_say('L', argv[2], strlen(argv[2]));
 
     static char key[200];
     sh_printf("Paste an API key from platform.claude.com/settings/keys (it stays hidden),\n");
-    sh_printf("or press Enter to sign in with a browser on the host.\n");
+    sh_printf("or press Enter to use your Claude subscription (through Claude Code on the host).\n");
     sh_cprintf(YELLOW, "key> ");
     int n = chat_line(key, sizeof key, '*');
     if (n < 0) return 130;
-    int rc = n ? bridge_say('L', key, n) : bridge_say('B', 0, 0);
+    int rc = n ? bridge_say('L', key, n) : bridge_say('U', 0, 0);
     memset(key, 0, sizeof key);
     return rc;
 }
@@ -408,7 +489,7 @@ static int claude_main(int argc, char **argv) {
     }
     if (argc > 1 && (!strcmp(argv[1], "-n") || !strcmp(argv[1], "--new"))) first = 2;
     if (!bridge_up()) { no_bridge(); return 1; }
-    if (first == 2) { send('N', 0, 0, 0, 0); auto_ok = 0; }
+    if (first == 2) new_conversation();
 
     if (argc <= first && !sh_in) {
         if (first == 2 && argc == 2 && !sh_tty()) return 0;
