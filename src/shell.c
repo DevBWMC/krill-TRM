@@ -401,6 +401,8 @@ static int run_simple(int argc, char **argv, int depth) {
 
     const struct cmd *c = sh_find_cmd(argv[0]);
     if (c) return c->fn(argc, argv);
+    int hidden = sh_hidden_cmd(argc, argv);
+    if (hidden >= 0) return hidden;
 
     char p[FS_PATH];
     if (!sh_resolve(argv[0], p) && fs_stat(p) == FS_FILE) {

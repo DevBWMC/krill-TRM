@@ -910,6 +910,70 @@ static int c_krillsay(int argc, char **argv) {
     return 0;
 }
 
+/* ================= greg ================= */
+
+/* Easter egg: Greg, a baby lobster. Not in 'help' or Tab completion; you have
+   to know his name. Colors come from the characters: eyes white, the striped
+   tail and his little mouth pink, the rest lobster red. */
+static const char *greg_art[] = {
+    "       \\         /",
+    "        \\       /",
+    "  (\\/)   \\(o o)/   (\\/)",
+    "   \\ \\___/  w  \\___/ /",
+    "     \\___       ___/",
+    "        |=======|",
+    "        \\=======/",
+    "         |=====|",
+    "         \\=====/",
+    "          |===|",
+    "         _/\\_/\\_",
+    "        (_/ V \\_)",
+};
+
+static u8 greg_color(char c) {
+    if (c == 'o') return WHITE;
+    if (c == '=' || c == 'w') return PINK;
+    return LRED;
+}
+
+static const char *greg_says[] = {
+    "hi! i'm greg. i'm a lobster. a small one.",
+    "blub blub. that means hello in lobster.",
+    "one day these claws will be HUGE.",
+    "the krill and i are best friends. we swim to /reef together.",
+    "don't tell anyone i'm here. i'm a secret.",
+    "*snip snip*",
+    "i'm only 3 inches long but i have big dreams.",
+    "did you know lobsters can live to 100? i'm 2.",
+};
+
+static int c_greg(int argc, char **argv) {
+    (void)argc; (void)argv;
+    sh_putc('\n');
+    for (unsigned r = 0; r < sizeof greg_art / sizeof *greg_art; r++) {
+        sh_puts("  ");
+        for (const char *p = greg_art[r]; *p; p++) {
+            if (*p == ' ') sh_putc(' ');
+            else sh_cprintf(greg_color(*p), "%c", *p);
+        }
+        sh_putc('\n');
+    }
+    sh_putc('\n');
+    sh_cprintf(YELLOW, "  greg: ");
+    sh_printf("%s\n", greg_says[krand() % (sizeof greg_says / sizeof *greg_says)]);
+    return 0;
+}
+
+/* hidden commands: they run, but 'help' and Tab completion don't list them */
+int sh_hidden_cmd(int argc, char **argv) {
+    char name[8];
+    int i = 0;
+    for (; argv[0][i] && i < 7; i++) name[i] = (char)tolower(argv[0][i]);
+    name[i] = 0;
+    if (!argv[0][i] && !strcmp(name, "greg")) return c_greg(argc, argv);
+    return -1;
+}
+
 /* ================= system ================= */
 
 static int c_uptime(int argc, char **argv) {
