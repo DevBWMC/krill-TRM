@@ -11,9 +11,10 @@ void kmain(u32 magic, struct multiboot_info *mb) {
     timer_init(HZ);
     kbd_init();
     fs_init();
+    claude_init();
     __asm__ volatile("sti");
 
-    static const char *steps[] = { "gdt + idt", "pic + pit timer @ 100hz", "ps/2 keyboard + serial console", "heap (4 MiB)", "krillfs tree", "vga: 16 bg colors, 500-line scrollback", "ksh advanced terminal" };
+    static const char *steps[] = { "gdt + idt", "pic + pit timer @ 100hz", "ps/2 keyboard + serial console", "heap (4 MiB)", "krillfs tree", "vga: 16 bg colors, 500-line scrollback", "com2: claude bridge port", "ksh advanced terminal" };
     for (unsigned i = 0; i < sizeof steps / sizeof *steps; i++) {
         cprintf(DGRAY, "[");
         cprintf(LGREEN, " ok ");

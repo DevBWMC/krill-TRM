@@ -1,0 +1,7 @@
+#!/bin/sh
+# Build Krill and install it as a package, so it shows up in the app launcher.
+set -eu
+
+ROOT="$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)"
+cd "$ROOT/pkgbuild"
+exec makepkg -fsi "$@"

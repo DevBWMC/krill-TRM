@@ -1,6 +1,7 @@
 #!/bin/bash
 # Launch Krill OS in QEMU, or focus it if it's already running (Hyprland).
 KERNEL="${KRILL_KERNEL:-/usr/lib/krill-os/krill.elf}"
+BRIDGE="${KRILL_BRIDGE:-/usr/lib/krill-os/claude-bridge.py}"
 
 if command -v hyprctl >/dev/null && [ -n "$HYPRLAND_INSTANCE_SIGNATURE" ]; then
   addr=$(hyprctl clients -j 2>/dev/null | python3 -c "import json,sys;print(next((c['address'] for c in json.load(sys.stdin) if c['class']=='qemu' and 'Krill' in c['title']),''))" 2>/dev/null)
@@ -16,7 +17,17 @@ if [ ! -f "$KERNEL" ]; then
   exit 1
 fi
 
-if [ "$1" = "--term" ]; then
-  exec qemu-system-i386 -kernel "$KERNEL" -m 64M -nographic
+# Claude lives in Krill: start the bridge that connects COM2 to the Claude API
+RUN="${XDG_RUNTIME_DIR:-/tmp}"
+SOCK="$RUN/krill-claude.sock"
+COM2=()
+if [ -f "$BRIDGE" ] && command -v uv >/dev/null; then
+  rm -f "$SOCK"
+  uv run --script "$BRIDGE" "$SOCK" 2>>"$RUN/krill-claude.log" &
+  COM2=(-chardev "socket,id=claude,path=$SOCK,server=on,wait=off" -serial chardev:claude)
 fi
-exec qemu-system-i386 -kernel "$KERNEL" -m 64M -name Krill -display gtk,zoom-to-fit=on
+
+if [ "$1" = "--term" ]; then
+  exec qemu-system-i386 -kernel "$KERNEL" -m 64M -nographic -serial mon:stdio "${COM2[@]}"
+fi
+exec qemu-system-i386 -kernel "$KERNEL" -m 64M -name Krill -display gtk,zoom-to-fit=on -serial vc "${COM2[@]}"

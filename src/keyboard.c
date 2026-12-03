@@ -18,6 +18,15 @@ static volatile int head, tail;
 static int shift, ctrl, caps, ext;
 void (*kbd_idle_hook)(void);
 
+/* keys handed back with kbd_unget; read before anything new (main context only) */
+static int back[128];
+static int back_head, back_tail;
+
+void kbd_unget(int c) {
+    int n = (back_head + 1) % 128;
+    if (n != back_tail) { back[back_head] = c; back_head = n; }
+}
+
 static void push(int c) {
     int n = (head + 1) % 64;
     if (n != tail) { buf[head] = c; head = n; }
@@ -76,6 +85,11 @@ static int serial_wait(void) {
 }
 
 int kbd_trygetc(void) {
+    if (back_head != back_tail) {
+        int c = back[back_tail];
+        back_tail = (back_tail + 1) % 128;
+        return c;
+    }
     int s = serial_tryget();
     if (s == 27) {   /* ANSI escape sequences from a serial terminal */
         int a = serial_wait();
@@ -110,4 +124,29 @@ int kbd_getc(void) {
         __asm__ volatile("hlt");
     }
     return c;
+}
+
+/* take every waiting key out of the queue (for later kbd_restore); returns how many */
+int kbd_stash(int *keys, int max) {
+    int n = 0, c;
+    while ((c = kbd_trygetc()) >= 0) if (n < max) keys[n++] = c;
+    return n;
+}
+
+/* put stashed keys back in front of anything typed since */
+void kbd_restore(const int *keys, int n) {
+    int later[128], m = kbd_stash(later, 128);
+    for (int i = 0; i < n; i++) kbd_unget(keys[i]);
+    for (int i = 0; i < m; i++) kbd_unget(later[i]);
+}
+
+/* was Ctrl+C pressed? consumes it, and leaves every other key waiting */
+int kbd_take_ctrl_c(void) {
+    int keys[128], n = kbd_stash(keys, 128), hit = 0, k = 0;
+    for (int i = 0; i < n; i++) {
+        if (keys[i] == 3 && !hit) hit = 1;
+        else keys[k++] = keys[i];
+    }
+    for (int i = 0; i < k; i++) kbd_unget(keys[i]);
+    return hit;
 }

@@ -8,7 +8,7 @@ typedef unsigned long long u64;
 typedef unsigned int   size_t;
 #define NULL ((void *)0)
 
-#define KRILL_VERSION "0.2"
+#define KRILL_VERSION "0.3"
 
 static inline void outb(u16 p, u8 v) { __asm__ volatile("outb %0, %1" :: "a"(v), "Nd"(p)); }
 static inline u8   inb(u16 p)        { u8 r; __asm__ volatile("inb %1, %0" : "=a"(r) : "Nd"(p)); return r; }
@@ -102,6 +102,10 @@ void rtc_read(int *y, int *mo, int *d, int *h, int *mi, int *s);
 void kbd_init(void);
 int  kbd_getc(void);      /* blocks */
 int  kbd_trygetc(void);   /* -1 if none */
+void kbd_unget(int c);
+int  kbd_stash(int *keys, int max);
+void kbd_restore(const int *keys, int n);
+int  kbd_take_ctrl_c(void);   /* consumes a pending Ctrl+C, keeps other keys */
 int  kbd_caps(void);
 extern void (*kbd_idle_hook)(void);
 
@@ -133,6 +137,12 @@ int  fs_next_child(const char *dir, int *it, const char **name, int *isdir, size
 int  fs_count(void);
 size_t fs_bytes(void);
 const char *fs_strerror(int err);
+
+/* claude.c */
+void claude_init(void);
+int  claude_online(void);
+u32  claude_tokens(void);   /* tokens used in this conversation */
+int  claude_quick(const char *question);
 
 /* shell */
 void shell_run(void);
