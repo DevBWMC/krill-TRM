@@ -16,12 +16,16 @@ Protocol: see the comment at the top of src/claude.c.
 """
 
 import json
+import os
 import re
+import shutil
+import subprocess
 import socket
 import sys
 import threading
 import time
 import unicodedata
+from pathlib import Path
 
 import anthropic
 
@@ -130,10 +134,39 @@ class Plain:
         return line
 
 
+def key_file() -> Path:
+    """Where `claude login <key>` keeps the key: on the host, readable only by its owner."""
+    config = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(config) / "krill-os" / "api-key"
+
+
+def saved_key() -> str | None:
+    try:
+        return key_file().read_text().strip() or None
+    except OSError:
+        return None
+
+
+def save_key(key: str) -> None:
+    path = key_file()
+    path.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as f:
+        f.write(key + "\n")
+    os.chmod(path, 0o600)
+
+
+def make_client() -> anthropic.Anthropic:
+    """A key saved with `claude login` wins; otherwise the host's own credentials
+    (ANTHROPIC_API_KEY, or an `ant auth login` sign-in)."""
+    key = saved_key()
+    return anthropic.Anthropic(api_key=key) if key else anthropic.Anthropic()
+
+
 class Bridge:
     def __init__(self, sock: socket.socket):
         self.sock = sock
-        self.client = anthropic.Anthropic()
+        self.client = make_client()
         self.messages = []
         self.cancel = threading.Event()
         self.frames = []
@@ -182,6 +215,14 @@ class Bridge:
             elif kind == "N":
                 self.messages.clear()
                 log("new conversation")
+            elif kind == "L":
+                self.login_key(body.strip())
+            elif kind == "B":
+                self.login_browser()
+            elif kind == "X":
+                self.logout()
+            elif kind == "S":
+                self.status()
             elif kind == "Q":
                 cwd, _, question = body.partition(RS)
                 self.answer(cwd, question)
@@ -260,6 +301,88 @@ class Bridge:
             self.fail_turn(start, "the host can't reach the Claude API.")
         except Exception as e:  # keep the bridge alive for the next question
             self.fail_turn(start, f"bridge error: {e}")
+
+    # ---- account: claude login / logout / status ----
+
+    def check(self, client: anthropic.Anthropic) -> str | None:
+        """None if the credential works, else why not. Reading a model's details is free."""
+        try:
+            client.models.retrieve(MODEL)
+            return None
+        except TypeError:
+            return "no credential found"
+        except anthropic.AuthenticationError:
+            return "the API didn't accept it"
+        except anthropic.PermissionDeniedError:
+            return "that account can't use " + MODEL
+        except anthropic.APIStatusError as e:
+            return f"API error {e.status_code}: {e.message}"
+        except anthropic.APIConnectionError:
+            return "the host can't reach the Claude API"
+
+    def reply(self, text: str, ok: bool = True) -> None:
+        self.send((b"" if ok else NAK) + to_ascii(text).encode() + EOT)
+
+    def login_key(self, key: str) -> None:
+        log("login with an API key")
+        if not key or " " in key:
+            return self.reply("that doesn't look like an API key.", ok=False)
+        client = anthropic.Anthropic(api_key=key)
+        why = self.check(client)
+        if why:
+            return self.reply(f"login failed: {why}. Nothing was saved.", ok=False)
+        save_key(key)
+        self.client = client
+        self.reply(f"Logged in. The key (...{key[-4:]}) is saved on the host in {key_file()},\n"
+                   "readable only by you. `claude logout` removes it.")
+
+    def login_browser(self) -> None:
+        ant = shutil.which("ant")
+        if not ant:
+            return self.reply(
+                "browser sign-in needs Anthropic's `ant` CLI on the host, and it isn't installed.\n"
+                "Use an API key instead: create one at platform.claude.com/settings/keys and run\n"
+                "claude login", ok=False)
+        log("browser sign-in with ant")
+        self.send(b"Opening a browser on the host. Approve the sign-in there (5 minutes)...\n")
+        try:
+            done = subprocess.run([ant, "auth", "login"], stdin=subprocess.DEVNULL,
+                                  capture_output=True, text=True, timeout=330)
+        except subprocess.TimeoutExpired:
+            return self.reply("the sign-in timed out.", ok=False)
+        if done.returncode != 0:
+            last = (done.stderr or done.stdout).strip().splitlines()[-1:] or ["unknown error"]
+            return self.reply(f"sign-in failed: {last[0]}", ok=False)
+        key_file().unlink(missing_ok=True)  # a saved key would override the new sign-in
+        self.client = anthropic.Anthropic()
+        why = self.check(self.client)
+        if why:
+            return self.reply(f"signed in, but it doesn't work yet: {why}", ok=False)
+        self.reply("Signed in with your Claude Console account.")
+
+    def logout(self) -> None:
+        if saved_key():
+            key_file().unlink(missing_ok=True)
+            self.client = make_client()
+            log("logged out")
+            return self.reply("Logged out: Krill's saved key is gone from the host.")
+        self.reply("No key saved by Krill. (Credentials set up on the host itself, like\n"
+                   "ANTHROPIC_API_KEY or `ant auth login`, are left alone.)")
+
+    def status(self) -> None:
+        key = saved_key()
+        if key:
+            source = f"a key saved with claude login (...{key[-4:]})"
+        elif os.environ.get("ANTHROPIC_API_KEY"):
+            source = "ANTHROPIC_API_KEY on the host"
+        elif shutil.which("ant"):
+            source = "the host's `ant auth login` sign-in"
+        else:
+            source = "nothing"
+        why = self.check(self.client) if source != "nothing" else "not logged in"
+        if why:
+            return self.reply(f"Credentials: {source}. Not working: {why}.\nRun `claude login` to log in.", ok=False)
+        self.reply(f"Logged in with {source}. Model: {MODEL}.")
 
     def run_tool(self, block) -> dict:
         args = block.input if isinstance(block.input, dict) else {}

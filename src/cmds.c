@@ -1024,7 +1024,7 @@ const struct cmd sh_cmds[] = {
     { "halt",    "halt",                         "power off", c_halt },
     { "panic",   "panic",                        "crash on purpose", c_panic },
     /* ai */
-    { "claude",  "claude [-n] [question...]",    "Claude, in your terminal (no args: chat; -n: new chat; or type ? <question>)", c_claude },
+    { "claude",  "claude [-n] [question...] | claude login|logout|status","Claude, in your terminal (no args: chat; -n: new chat; or type ? <question>)", c_claude },
 };
 const int sh_ncmds = sizeof sh_cmds / sizeof sh_cmds[0];
 

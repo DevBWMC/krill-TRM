@@ -11,6 +11,10 @@
  *                   Q cwd RS question EOT      ask
  *                   O status RS cwd RS output EOT   result of a tool request
  *                   D EOT                      the user declined a tool request
+ *                   L key EOT                  log in with an API key   } the host answers
+ *                   B EOT                      browser sign-in (ant)    } like a question:
+ *                   X EOT                      log out                  } text, or NAK text,
+ *                   S EOT                      login status             } then EOT
  *                   CAN                        stop the current answer
  *   host  -> krill  ACK                        pong (also sent when the bridge connects)
  *                   text...                    an answer, streamed as it's written
@@ -308,7 +312,7 @@ static int read_answer(void) {
         if (c == EOT) break;
         if (c == ACK) continue;
         if (c == SOH) {
-            if (tool_request() < 0) cancelled = 1;
+            if (tool_request() < 0) cancelled = 2;   /* the prompt already showed ^C */
             last = timer_ticks();
             waiting = 1;        /* Claude reads the result and thinks again */
             continue;
@@ -318,12 +322,13 @@ static int read_answer(void) {
     }
     end_line();
     if (err) vga_setcolor(sh_theme->fg, sh_theme->bg);
-    if (cancelled) { cprintf(DGRAY, "^C\n"); return 130; }
+    if (cancelled) { if (cancelled == 1) cprintf(DGRAY, "^C\n"); return 130; }
     return err;
 }
 
-/* simple line editor for chat mode; returns -1 on Ctrl+C / Ctrl+D */
-static int chat_line(char *buf, int max) {
+/* simple line editor for chat mode; mask hides what's typed (for keys).
+   returns -1 on Ctrl+C / Ctrl+D */
+static int chat_line(char *buf, int max, char mask) {
     int n = 0;
     for (;;) {
         int c = kbd_getc();
@@ -331,7 +336,7 @@ static int chat_line(char *buf, int max) {
         if (c == 3 || (c == CTRL('d') && !n)) { kprintf("\n"); return -1; }
         if (c == '\b') { if (n) { n--; kprintf("\b"); } continue; }
         if (c == CTRL('u')) { while (n) { n--; kprintf("\b"); } continue; }
-        if (c >= 32 && c < 127 && n < max - 1) { buf[n++] = (char)c; vga_putc((char)c); }
+        if (c >= 32 && c < 127 && n < max - 1) { buf[n++] = (char)c; vga_putc(mask ? mask : (char)c); }
     }
 }
 
@@ -355,7 +360,7 @@ static int chat(void) {
     for (;;) {
         sh_cprintf(YELLOW, "\nyou> ");
         vga_setcolor(WHITE, sh_theme->bg);
-        int n = chat_line(line, sizeof line);
+        int n = chat_line(line, sizeof line, 0);
         vga_setcolor(sh_theme->fg, sh_theme->bg);
         if (n < 0 || !strcmp(line, "/exit") || !strcmp(line, "/quit")) return 0;
         if (!n) continue;
@@ -365,8 +370,47 @@ static int chat(void) {
     }
 }
 
+/* ================= account ================= */
+
+static int bridge_say(char type, const char *a, size_t alen) {
+    send(type, a, alen, 0, 0);
+    int rc = read_answer();
+    if (rc < 0) { sh_err("claude: lost the bridge\n"); online = 0; return 1; }
+    return rc;
+}
+
+/* claude login [api-key] | claude logout | claude status
+   The key goes to the bridge, which checks it with the API and keeps it on
+   the host (~/.config/krill-os/api-key, readable only by you). */
+static int account(int argc, char **argv) {
+    if (!strcmp(argv[1], "status")) return bridge_say('S', 0, 0);
+    if (!strcmp(argv[1], "logout")) return bridge_say('X', 0, 0);
+
+    if (argc > 3 || (argc == 3 && strchr(argv[2], '@'))) {
+        sh_err("claude login: Claude doesn't sign in with an email and password\n");
+        sh_printf("  use an API key from platform.claude.com/settings/keys:  claude login\n");
+        sh_printf("  or press Enter at the key prompt to sign in with a browser on the host\n");
+        return 2;
+    }
+    if (argc == 3) return bridge_say('L', argv[2], strlen(argv[2]));
+
+    static char key[200];
+    sh_printf("Paste an API key from platform.claude.com/settings/keys (it stays hidden),\n");
+    sh_printf("or press Enter to sign in with a browser on the host.\n");
+    sh_cprintf(YELLOW, "key> ");
+    int n = chat_line(key, sizeof key, '*');
+    if (n < 0) return 130;
+    int rc = n ? bridge_say('L', key, n) : bridge_say('B', 0, 0);
+    memset(key, 0, sizeof key);
+    return rc;
+}
+
 static int claude_main(int argc, char **argv) {
     int first = 1;
+    if (argc > 1 && (!strcmp(argv[1], "login") || ((!strcmp(argv[1], "logout") || !strcmp(argv[1], "status")) && argc == 2))) {
+        if (!bridge_up()) { no_bridge(); return 1; }
+        return account(argc, argv);
+    }
     if (argc > 1 && (!strcmp(argv[1], "-n") || !strcmp(argv[1], "--new"))) first = 2;
     if (!bridge_up()) { no_bridge(); return 1; }
     if (first == 2) { send('N', 0, 0, 0, 0); auto_ok = 0; }

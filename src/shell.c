@@ -834,6 +834,11 @@ void shell_run(void) {
         sh_status_draw();
         if (readline(line) < 0) { sh_status = 130; continue; }
         if (line[0] == '?') { hist_add(line); sh_status = claude_quick(line + 1); continue; }
+        if (!strncmp(line, "claude login ", 13) && line[13] && line[13] != ' ') {
+            hist_add("claude login ********");   /* keep the key out of history */
+            sh_status = sh_run_line(line, 0);
+            continue;
+        }
         int r = hist_expand(line, exp, sizeof exp);
         if (r < 0) { sh_err("ksh: event not found\n"); sh_status = 1; continue; }
         if (r > 0) cprintf(DGRAY, "%s\n", exp);
